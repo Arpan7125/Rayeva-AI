@@ -1,0 +1,126 @@
+// Rayeva AI Modules - Database Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Products ──────────────────────────────────────────────
+model Product {
+  id                String   @id @default(uuid())
+  name              String
+  description       String
+  rawInput          Json     // original submission payload
+  
+  // Module 1 Output
+  primaryCategory   String?
+  subCategory       String?
+  seoTags           String[] // array of tags
+  sustainabilityFilters String[] // plastic-free, vegan, etc.
+  categoryConfidence Float?   // 0–1 AI confidence score
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  aiLogs            AiLog[]
+  
+  @@map("products")
+}
+
+// ── B2B Proposals ─────────────────────────────────────────
+model Proposal {
+  id                String   @id @default(uuid())
+  clientName        String
+  budgetLimit       Float
+  requirements      Json     // raw requirements input
+
+  // Module 2 Output
+  productMix        Json     // array of recommended products
+  budgetAllocation  Json     // breakdown by category
+  costBreakdown     Json     // line-item costs
+  impactSummary     String   // human-readable impact statement
+  totalCost         Float?
+  savingsPercent    Float?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  aiLogs            AiLog[]
+  
+  @@map("proposals")
+}
+
+// ── Orders (for impact reporting & WhatsApp bot) ──────────
+model Order {
+  id                String   @id @default(uuid())
+  orderNumber       String   @unique
+  customerId        String
+  customerPhone     String?  // for WhatsApp integration
+  status            OrderStatus @default(PROCESSING)
+  items             Json     // array of ordered items
+  totalAmount       Float
+
+  // Module 3 Output
+  plasticSavedGrams Float?
+  carbonAvoidedKg   Float?
+  localSourcingPct  Float?
+  impactStatement   String?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  aiLogs            AiLog[]
+  
+  @@map("orders")
+}
+
+enum OrderStatus {
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUND_REQUESTED
+  REFUNDED
+}
+
+// ── AI Prompt/Response Log (ALL modules) ──────────────────
+model AiLog {
+  id           String   @id @default(uuid())
+  module       String   // "catalog", "proposal", "impact", "whatsapp"
+  promptTokens Int?
+  outputTokens Int?
+  prompt       String   @db.Text
+  response     String   @db.Text
+  parsedOutput Json?    // structured output after parsing
+  latencyMs    Int?
+  success      Boolean  @default(true)
+  errorMessage String?
+  
+  // Polymorphic relations
+  productId    String?
+  proposalId   String?
+  orderId      String?
+  product      Product?  @relation(fields: [productId], references: [id])
+  proposal     Proposal? @relation(fields: [proposalId], references: [id])
+  order        Order?    @relation(fields: [orderId], references: [id])
+  
+  createdAt    DateTime @default(now())
+  
+  @@map("ai_logs")
+}
+
+// ── WhatsApp Conversation Log ──────────────────────────────
+model WhatsAppConversation {
+  id             String   @id @default(uuid())
+  phone          String
+  direction      String   // "inbound" | "outbound"
+  message        String   @db.Text
+  intent         String?  // detected intent
+  escalated      Boolean  @default(false)
+  escalationReason String?
+  sessionId      String?
+  
+  createdAt      DateTime @default(now())
+  
+  @@map("whatsapp_conversations")
+}
