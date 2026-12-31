@@ -8,7 +8,7 @@ I first built this in February 2026 for an internship assignment from Rayeva, an
 
 ## Demo
 
-Run it yourself with `npm run demo`, below.
+**[Open the live demo](https://rayeva-ai-demo.onrender.com)**. It sleeps when nobody uses it, so the first load can take a minute.
 
 - **The demo does not use a live AI.** Its drafts come from simple sample rules, so strangers cannot spend money on an API key. The page says so. The checks are the same code either way.
 - You get your own private data. It is deleted after about 30 idle minutes, or sooner if the demo is busy.
