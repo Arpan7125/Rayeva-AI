@@ -1,0 +1,47 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rayeva
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rayeva
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Test against PostgreSQL
+        run: |
+          npm run db:deploy
+          npm run db:seed
+          npm run test:db
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Start the demo for real
+        env:
+          DEMO_MODE: 'true'
+          PORT: '4000'
+        run: |
+          npm start &
+          for i in $(seq 1 20); do curl -sf localhost:4000/health && break; sleep 1; done
+          curl -sf localhost:4000/ | grep -q "The code checks"
+          curl -sf -X POST localhost:4000/api/proposals/generate -H "content-type: application/json" \
+            -H "x-visitor-id: $(node -p 'crypto.randomUUID()')" \
+            -d '{"clientName":"CI","industry":"Software","budgetLimit":20000}' | grep -q '"wasOverBudget":true'

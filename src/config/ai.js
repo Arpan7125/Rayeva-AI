@@ -1,219 +1,97 @@
 /**
- * src/config/ai.js
- * Centralised AI client (OpenAI).
- * All AI calls go through callAI() — never instantiate OpenAI directly elsewhere.
+ * The only place that talks to Claude.
+ *
+ * ask() returns an answer that matches the zod schema, or throws. Every call is
+ * written to ai_logs, including failed ones. Without a client it uses the
+ * caller's own rule-based sample answer, and says so in `source`.
  */
+const Anthropic = require('@anthropic-ai/sdk');
+const { betaZodOutputFormat } = require('@anthropic-ai/sdk/helpers/beta/zod');
 
-const OpenAI = require('openai');
-const { v4: uuidv4 } = require('uuid');
+const { AppError, UnusableAnswerError } = require('../lib/errors');
 const logger = require('./logger');
 
-const AI_MOCK_MODE = process.env.AI_MOCK_MODE === 'true';
+const DEFAULT_MODEL = 'claude-opus-5-6';
+const MAX_TOKENS = 16000;
 
-let openai = null;
+const STOP_REASONS = {
+  refusal: 'the model declined the request',
+  max_tokens: 'the answer was cut off',
+  schema_enforcement_failed: 'the answer did not match the expected shape',
+};
 
-if (!AI_MOCK_MODE) {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error('OPENAI_API_KEY is not set and AI_MOCK_MODE is not enabled. Check your .env file.');
-  }
-
-  openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-  });
-} else {
-  logger.warn('[AI] Running in MOCK mode — no real API calls will be made.');
+/** Turn an SDK error into something we can show. Most specific first. */
+function toAppError(error) {
+  if (error instanceof AppError) return error;
+  if (error instanceof Anthropic.AuthenticationError) return new AppError(503, 'The Claude API key was not accepted.');
+  if (error instanceof Anthropic.RateLimitError) return new AppError(503, 'Claude is busy. Try again in a minute.');
+  if (error instanceof Anthropic.APIConnectionError) return new AppError(503, 'Could not reach Claude. Try again.');
+  if (error instanceof Anthropic.APIError) return new AppError(502, 'Claude returned an error. Try again.');
+  return new UnusableAnswerError('it could not be read');
 }
 
-const AI_MODEL   = process.env.AI_MODEL        || 'gpt-4o-mini';
-const MAX_TOKENS = parseInt(process.env.AI_MAX_TOKENS) || 2048;
+async function askClaude(client, model, { schema, system, user }) {
+  const response = await client.beta.messages.parse({
+    model,
+    max_tokens: MAX_TOKENS,
+    // Opus 5.6 always thinks; effort is how depth is set.
+    output_config: { effort: 'medium', format: betaZodOutputFormat(schema) },
+    // If a safety check declines the request, the API retries on another model.
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    system,
+    messages: [{ role: 'user', content: user }],
+  });
+  return response;
+}
 
-/**
- * Core AI call wrapper.
- * @param {object} opts
- * @param {string}  opts.module     - which module is calling ("catalog" | "proposal" | "impact" | "whatsapp")
- * @param {string}  opts.systemPrompt
- * @param {string}  opts.userPrompt
- * @param {object}  [opts.db]       - prisma instance for logging
- * @param {object}  [opts.logMeta]  - extra fields for AiLog (productId, proposalId, orderId)
- * @returns {{ parsed: any, rawText: string, logId: string }}
- */
-async function callAI({ module: mod, systemPrompt, userPrompt, db, logMeta = {} }) {
-  const callId   = uuidv4();
-  const start    = Date.now();
+function createAI({ client = null, model = DEFAULT_MODEL } = {}) {
+  async function ask({ module, schema, system, user, db, sample, logMeta = {} }) {
+    const started = Date.now();
+    const log = {
+      module,
+      prompt: `SYSTEM:\n${system}\n\nUSER:\n${user}`,
+      response: '',
+      model: client ? model : 'sample-rules',
+      success: false,
+      ...logMeta,
+    };
 
-  logger.info(`[AI:${mod}] call started`, { callId });
-
-  let rawText    = '';
-  let success    = true;
-  let errorMsg   = null;
-  let parsed     = null;
-  let usage      = {};
-
-  try {
-    if (AI_MOCK_MODE) {
-      // Deterministic mock payloads for demo when real API is unavailable
-      const mock = buildMockResponse(mod, { systemPrompt, userPrompt });
-      rawText = JSON.stringify(mock);
-      parsed  = mock;
-      usage   = { prompt_tokens: 0, completion_tokens: 0 };
-
-      logger.info(`[AI:${mod}] mock call success`, {
-        callId,
-        latencyMs: Date.now() - start,
-      });
-    } else {
-      const response = await openai.chat.completions.create({
-        model:      AI_MODEL,
-        max_tokens: MAX_TOKENS,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user',   content: userPrompt },
-        ],
-      });
-
-      rawText = response.choices[0]?.message?.content ?? '';
-      usage   = response.usage ?? {};
-
-      // Always attempt JSON extraction — prompts must instruct the model to return JSON
-      parsed = extractJSON(rawText);
-
-      logger.info(`[AI:${mod}] call success`, {
-        callId,
-        latencyMs: Date.now() - start,
-        inputTokens: usage.prompt_tokens,
-        outputTokens: usage.completion_tokens,
-      });
-    }
-  } catch (err) {
-    success  = false;
-    errorMsg = err.message;
-    logger.error(`[AI:${mod}] call failed`, { callId, error: err.message });
-
-    // If OpenAI returns a 429 (quota exceeded), surface a clearer error
-    if (err.status === 429 || err.code === 'insufficient_quota') {
-      throw new Error('AI provider quota exceeded (HTTP 429). Enable AI_MOCK_MODE=true in .env to use deterministic mock data for the demo, or update your OpenAI plan.');
-    }
-
-    throw err;
-  } finally {
-    // Persist log if db provided
-    if (db) {
+    try {
+      let answer;
+      if (client) {
+        const response = await askClaude(client, model, { schema, system, user });
+        log.model = response.model;
+        log.promptTokens = response.usage?.input_tokens ?? null;
+        log.outputTokens = response.usage?.output_tokens ?? null;
+        log.response = response.content.filter((block) => block.type === 'text').map((block) => block.text).join('');
+        if (response.stop_reason !== 'end_turn') {
+          throw new UnusableAnswerError(STOP_REASONS[response.stop_reason] ?? 'it did not finish');
+        }
+        answer = response.parsed_output;
+        if (!answer) throw new UnusableAnswerError('it was empty');
+      } else {
+        answer = schema.parse(sample());
+        log.response = JSON.stringify(answer);
+      }
+      log.success = true;
+      log.parsedOutput = answer;
+      return { answer, source: client ? 'claude' : 'sample' };
+    } catch (error) {
+      log.errorMessage = error.message;
+      logger.error('AI call failed', { module, error: error.message });
+      throw toAppError(error);
+    } finally {
+      log.latencyMs = Date.now() - started;
       try {
-        await db.aiLog.create({
-          data: {
-            module:       mod,
-            prompt:       `SYSTEM:\n${systemPrompt}\n\nUSER:\n${userPrompt}`,
-            response:     rawText,
-            parsedOutput: parsed,
-            promptTokens: usage.prompt_tokens     ?? null,
-            outputTokens: usage.completion_tokens  ?? null,
-            latencyMs:    Date.now() - start,
-            success,
-            errorMessage: errorMsg,
-            ...logMeta,
-          },
-        });
-      } catch (dbErr) {
-        logger.warn('[AI] Failed to persist AI log', { error: dbErr.message });
+        await db.aiLog.create({ data: log });
+      } catch (error) {
+        logger.warn('Could not write the AI log', { error: error.message });
       }
     }
   }
 
-  return { parsed, rawText, callId };
+  return { ask, live: Boolean(client) };
 }
 
-/**
- * Extract JSON from model output.
- * Handles both raw JSON and markdown-fenced ```json blocks.
- */
-function extractJSON(text) {
-  // Try direct parse first
-  try { return JSON.parse(text.trim()); } catch (_) {}
-
-  // Try extracting from ```json ... ``` fence
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fence) {
-    try { return JSON.parse(fence[1].trim()); } catch (_) {}
-  }
-
-  // Try first { ... } block
-  const braceMatch = text.match(/\{[\s\S]*\}/);
-  if (braceMatch) {
-    try { return JSON.parse(braceMatch[0]); } catch (_) {}
-  }
-
-  return null; // could not parse
-}
-
-// Simple deterministic mocks for demo mode
-function buildMockResponse(mod, { systemPrompt, userPrompt }) {
-  if (mod === 'catalog') {
-    return {
-      primaryCategory: 'Kitchen & Dining',
-      subCategory: 'Reusable Cutlery Sets',
-      seoTags: [
-        'bamboo-cutlery-set',
-        'reusable-travel-cutlery',
-        'eco-friendly-utensils',
-        'zero-waste-cutlery',
-        'plastic-free-travel-set',
-      ],
-      sustainabilityFilters: ['plastic-free', 'recycled-material'],
-      confidence: 0.92,
-      reasoning: 'Bamboo reusable utensils designed for on-the-go dining fit the sustainable Kitchen & Dining category.',
-    };
-  }
-
-  if (mod === 'proposal') {
-    return {
-      proposalTitle: 'Sustainable Office Essentials Proposal',
-      executiveSummary: 'This proposal equips GreenTech Solutions with plastic-free, reusable office essentials within the stated budget.',
-      productMix: [
-        {
-          productName: 'Bamboo Cutlery Travel Set',
-          category: 'Kitchen & Dining',
-          quantity: 50,
-          unitCost: 450,
-          totalCost: 22500,
-          sustainabilityFilters: ['plastic-free', 'zero-waste'],
-          justification: 'Provides each employee with a reusable alternative to single-use plastic cutlery.',
-        },
-        {
-          productName: 'Recycled Paper Notebooks',
-          category: 'Office & Stationery',
-          quantity: 100,
-          unitCost: 120,
-          totalCost: 12000,
-          sustainabilityFilters: ['recycled-material'],
-          justification: 'Switches core stationery to recycled paper with minimal behaviour change.',
-        },
-      ],
-      budgetAllocation: {
-        'Kitchen & Dining': 22500,
-        'Office & Stationery': 12000,
-      },
-      costBreakdown: {
-        subtotal: 34500,
-        discount: 3450,
-        discountReason: 'B2B volume discount (10%)',
-        shipping: 1400,
-        total: 32450,
-      },
-      impactPositioning: 'By transitioning everyday office consumables to reusable and recycled alternatives, GreenTech Solutions reduces plastic waste and paper footprint while signalling a strong sustainability culture to employees and clients.',
-      alternativeOptions: [
-        {
-          name: 'Stainless Steel Lunchboxes',
-          reason: 'High impact but deprioritised to stay within initial pilot budget.',
-        },
-      ],
-    };
-  }
-
-  // Generic fallback
-  return {
-    message: 'Mock AI response',
-    note: 'Enable real OpenAI credentials and set AI_MOCK_MODE=false for live calls.',
-  };
-}
-
-module.exports = { callAI, extractJSON };
+module.exports = { createAI, DEFAULT_MODEL };

@@ -1,80 +1,54 @@
-/**
- * src/modules/catalog/catalogRoutes.js
- * REST API for Module 1: AI Auto-Category & Tag Generator
- */
+const express = require('express');
+const { z } = require('zod');
 
-const express  = require('express');
-const { body } = require('express-validator');
-const router   = express.Router();
+const { CATEGORIES, SUSTAINABILITY_FILTERS } = require('../../data/taxonomy');
+const { route, parse } = require('../../lib/http');
+const { classifyProduct } = require('./catalogService');
 
-const { classifyProduct, CATEGORIES, SUSTAINABILITY_FILTERS } = require('./catalogService');
-const { validateRequest } = require('../../middleware/validateRequest');
-const { getPrisma }       = require('../../config/db');
+const router = express.Router();
+const optionalText = z.string().trim().max(300).default('');
 
-// ── POST /api/catalog/classify ────────────────────────────
-router.post(
-  '/classify',
-  [
-    body('name').trim().notEmpty().withMessage('Product name is required'),
-    body('description').trim().isLength({ min: 20 }).withMessage('Description must be at least 20 characters'),
-    body('materials').optional().trim(),
-    body('brand').optional().trim(),
-    body('additionalInfo').optional().trim(),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const db     = getPrisma();
-      const result = await classifyProduct(req.body, db);
-      res.status(201).json({ success: true, data: result });
-    } catch (err) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  }
-);
+const productRequest = z.object({
+  name: z.string().trim().min(1, 'Product name is required').max(120),
+  description: z.string().trim().min(20, 'Description must be at least 20 characters').max(2000),
+  materials: optionalText,
+  brand: optionalText,
+  additionalInfo: optionalText,
+});
 
-// ── GET /api/catalog/meta ─────────────────────────────────
-// Returns taxonomy options (useful for front-end dropdowns)
+const listQuery = z.object({
+  category: z.enum(CATEGORIES).optional(),
+  filter: z.enum(SUSTAINABILITY_FILTERS).optional(),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+router.post('/classify', route(async (req, res) => {
+  const data = await classifyProduct(parse(productRequest, req.body), req.ctx);
+  res.status(201).json({ success: true, data });
+}));
+
 router.get('/meta', (_req, res) => {
+  res.json({ success: true, data: { categories: CATEGORIES, sustainabilityFilters: SUSTAINABILITY_FILTERS } });
+});
+
+router.get('/products', route(async (req, res) => {
+  const { category, filter, page, limit } = parse(listQuery, req.query);
+  const where = {
+    ...(category && { primaryCategory: category }),
+    ...(filter && { sustainabilityFilters: { has: filter } }),
+  };
+  const [products, total] = await Promise.all([
+    req.ctx.db.product.findMany({ where, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' } }),
+    req.ctx.db.product.count({ where }),
+  ]);
   res.json({
     success: true,
-    data: {
-      categories: CATEGORIES,
-      sustainabilityFilters: SUSTAINABILITY_FILTERS,
-    },
+    data: products.map(({ id, name, primaryCategory, subCategory, seoTags, sustainabilityFilters, categoryConfidence, createdAt }) => (
+      { id, name, primaryCategory, subCategory, seoTags, sustainabilityFilters, categoryConfidence, createdAt }
+    )),
+    meta: { total, page, limit },
   });
-});
-
-// ── GET /api/catalog/products ─────────────────────────────
-router.get('/products', async (req, res) => {
-  try {
-    const db = getPrisma();
-    const { category, filter, page = 1, limit = 20 } = req.query;
-
-    const where = {};
-    if (category) where.primaryCategory = category;
-    if (filter)   where.sustainabilityFilters = { has: filter };
-
-    const [products, total] = await Promise.all([
-      db.product.findMany({
-        where,
-        skip:    (parseInt(page) - 1) * parseInt(limit),
-        take:    parseInt(limit),
-        orderBy: { createdAt: 'desc' },
-        select:  {
-          id: true, name: true, primaryCategory: true,
-          subCategory: true, seoTags: true,
-          sustainabilityFilters: true, categoryConfidence: true,
-          createdAt: true,
-        },
-      }),
-      db.product.count({ where }),
-    ]);
-
-    res.json({ success: true, data: products, meta: { total, page: +page, limit: +limit } });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+}));
 
 module.exports = router;

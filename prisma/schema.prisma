@@ -86,7 +86,8 @@ enum OrderStatus {
 // ── AI Prompt/Response Log (ALL modules) ──────────────────
 model AiLog {
   id           String   @id @default(uuid())
-  module       String   // "catalog", "proposal", "impact", "whatsapp"
+  module       String   // "catalog", "proposal", "impact", "support"
+  model        String?  // the Claude model that answered, or "sample-rules"
   promptTokens Int?
   outputTokens Int?
   prompt       String   @db.Text

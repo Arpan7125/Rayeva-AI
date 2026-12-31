@@ -1,75 +1,49 @@
-/**
- * src/modules/proposal/proposalRoutes.js
- * REST API for Module 2: AI B2B Proposal Generator
- */
+const express = require('express');
+const { z } = require('zod');
 
-const express  = require('express');
-const { body } = require('express-validator');
-const router   = express.Router();
-
+const { CATEGORIES } = require('../../data/taxonomy');
+const { AppError } = require('../../lib/errors');
+const { route, parse } = require('../../lib/http');
 const { generateProposal } = require('./proposalService');
-const { validateRequest }  = require('../../middleware/validateRequest');
-const { getPrisma }        = require('../../config/db');
 
-// ── POST /api/proposals/generate ─────────────────────────
-router.post(
-  '/generate',
-  [
-    body('clientName').trim().notEmpty().withMessage('Client name required'),
-    body('industry').trim().notEmpty().withMessage('Industry required'),
-    body('budgetLimit')
-      .isFloat({ min: 1000 })
-      .withMessage('Budget must be a number >= 1000'),
-    body('employees').optional().isInt({ min: 1 }),
-    body('sustainabilityPriority')
-      .optional()
-      .isIn(['Low', 'Medium', 'High'])
-      .withMessage('Priority must be Low, Medium, or High'),
-    body('requirements').optional().trim(),
-    body('preferredCategories').optional().isArray(),
-    body('deliveryTimeline').optional().trim(),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const db     = getPrisma();
-      const result = await generateProposal(req.body, db);
-      res.status(201).json({ success: true, data: result });
-    } catch (err) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  }
-);
+const router = express.Router();
 
-// ── GET /api/proposals/:id ────────────────────────────────
-router.get('/:id', async (req, res) => {
-  try {
-    const db       = getPrisma();
-    const proposal = await db.proposal.findUnique({
-      where: { id: req.params.id },
-    });
-    if (!proposal) return res.status(404).json({ success: false, error: 'Proposal not found' });
-    res.json({ success: true, data: proposal });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+const proposalRequest = z.object({
+  clientName: z.string().trim().min(1, 'Client name is required').max(120),
+  industry: z.string().trim().min(1, 'Industry is required').max(120),
+  budgetLimit: z.number('Budget must be a number').min(1000, 'Budget must be at least 1000').max(100000000),
+  employees: z.number().int().min(1).max(100000).optional(),
+  sustainabilityPriority: z.enum(['Low', 'Medium', 'High']).default('Medium'),
+  requirements: z.string().trim().max(1000).default(''),
+  preferredCategories: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length).default([]),
+  deliveryTimeline: z.string().trim().max(120).default(''),
 });
 
-// ── GET /api/proposals ────────────────────────────────────
-router.get('/', async (req, res) => {
-  try {
-    const db = getPrisma();
-    const { page = 1, limit = 10 } = req.query;
-    const proposals = await db.proposal.findMany({
-      skip:    (parseInt(page) - 1) * parseInt(limit),
-      take:    parseInt(limit),
-      orderBy: { createdAt: 'desc' },
-      select:  { id: true, clientName: true, budgetLimit: true, totalCost: true, createdAt: true },
-    });
-    res.json({ success: true, data: proposals });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+const listQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
 });
+
+router.post('/generate', route(async (req, res) => {
+  const data = await generateProposal(parse(proposalRequest, req.body), req.ctx);
+  res.status(201).json({ success: true, data });
+}));
+
+router.get('/', route(async (req, res) => {
+  const { page, limit } = parse(listQuery, req.query);
+  const proposals = await req.ctx.db.proposal.findMany({
+    skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' },
+  });
+  res.json({
+    success: true,
+    data: proposals.map(({ id, clientName, budgetLimit, totalCost, createdAt }) => ({ id, clientName, budgetLimit, totalCost, createdAt })),
+  });
+}));
+
+router.get('/:id', route(async (req, res) => {
+  const proposal = await req.ctx.db.proposal.findUnique({ where: { id: req.params.id } });
+  if (!proposal) throw new AppError(404, 'Proposal not found');
+  res.json({ success: true, data: proposal });
+}));
 
 module.exports = router;
