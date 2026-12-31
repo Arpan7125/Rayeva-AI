@@ -69,7 +69,7 @@ function onSubmit(form, target, work) {
       button.disabled = false;
       button.textContent = label;
       // Disabling a focused button drops the keyboard focus.
-      if (document.activeElement === document.body) button.focus();
+      if (document.activeElement === document.body) button.focus({ preventScroll: true });
     }
   });
 }
