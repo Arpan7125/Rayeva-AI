@@ -38,7 +38,7 @@ function sampleProposal(request) {
 
   return {
     title: `Sustainable supplies for ${request.clientName}`,
-    summary: `A starting mix for ${request.clientName} covering ${categories.join(', ').toLowerCase()}, sized for ${people} people.`,
+    summary: `A starting mix for ${request.clientName} covering ${categories.join(', ').toLowerCase()}.`,
     items,
   };
 }

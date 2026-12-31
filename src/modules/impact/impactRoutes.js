@@ -8,7 +8,7 @@ const router = express.Router();
 
 router.get('/orders', route(async (req, res) => {
   const orders = await req.ctx.db.order.findMany({ take: 20, orderBy: { orderNumber: 'asc' } });
-  res.json({ success: true, data: orders.map(({ orderNumber, status, items }) => ({ orderNumber, status, items })) });
+  res.json({ success: true, data: orders.map(({ orderNumber, items }) => ({ orderNumber, items })) });
 }));
 
 router.post('/:orderNumber', route(async (req, res) => {

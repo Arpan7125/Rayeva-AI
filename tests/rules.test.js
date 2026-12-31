@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { applyCatalogRules } = require('../src/modules/catalog/catalogRules');
 const { sampleClassification } = require('../src/modules/catalog/sampleClassification');
-const { calculateImpact, onlyUsesOurNumbers } = require('../src/modules/impact/impactService');
+const { calculateImpact, fillStatement } = require('../src/modules/impact/impactService');
 const { readEnv } = require('../src/config/env');
 const { PRODUCT } = require('./helpers');
 
@@ -54,10 +54,60 @@ test('impact counts only attributes that say something about plastic or carbon',
   assert.equal(calculateImpact([]).localSourcingPct, 0);
 });
 
-test('impact text with a number we did not calculate is refused', () => {
-  const metrics = { plasticSavedGrams: 1200, carbonAvoidedKg: 3.8, localSourcingPct: 50, totalItems: 4 };
-  assert.ok(onlyUsesOurNumbers('About 1,200 g of plastic and 3.8 kg of CO2e avoided.', metrics));
-  assert.ok(!onlyUsesOurNumbers('That is like planting 7 trees.', metrics));
+test('a claim needs its own words, whatever is quoted', () => {
+  const kept = (filter, text, quote = text) => applyCatalogRules(answer({ claims: [{ filter, quote }] }), { name: 'Item', description: text })
+    .sustainabilityFilters.includes(filter);
+  for (const [filter, text] of [
+    ['organic', 'A bamboo toothbrush for daily use.'],
+    ['compostable', 'The pouch isn’t compostable'],
+    ['vegan', "It doesn't count as vegan"],
+    ['vegan', 'This cannot be called vegan'],
+    ['organic', 'Contains no organic cotton'],
+    ['organic', 'Made without organic cotton'],
+    ['organic', 'Made from inorganic pigments'],
+    ['organic', 'Uses non-organic cotton'],
+    ['compostable', 'Compostable: no.'],
+    ['compostable', 'It is not certified by any laboratory as compostable'],
+    ['vegan', 'Previously vegan, now made with milk'],
+    ['carbon-neutral', 'We hope to be carbon neutral by 2040'],
+    ['recycled-material', 'It can be recycled after use'],
+    ['recycled-material', 'The box is not recycled'],
+    ['locally-sourced', 'It is not made locally'],
+    ['fair-trade', 'It is not fairtrade'],
+    ['vegan', 'Vegan? No.'],
+    ['vegan', 'It is free of vegan leather'],
+    ['organic', '0% organic'],
+  ]) assert.equal(kept(filter, text), false, text);
+  for (const [filter, text] of [
+    ['vegan', 'Non-toxic vegan glue'],
+    ['plastic-free', 'Non-stick, plastic-free frying pan'],
+    ['plastic-free', 'Contains no plastic at all'],
+    ['organic', 'Not only organic but also fair trade'],
+    ['fair-trade', 'Not only organic but also fair trade'],
+    ['vegan', 'Why not go vegan? This bag is vegan.'],
+    ['vegan', 'No additives, vegan'],
+    ['organic', '100% organic cotton'],
+  ]) assert.equal(kept(filter, text), true, text);
+  assert.ok(kept('vegan', 'It’s vegan', "It's vegan"));
+});
+
+test('a search tag cannot make a claim the seller did not', () => {
+  const result = applyCatalogRules(answer({
+    seoTags: ['vegan-brush', 'organic', 'organic-cotton-brush', 'plastic-free', 'a', 'b', 'c', 'd'], claims: [{ filter: 'vegan', quote: 'vegan' }],
+  }), PRODUCT);
+  assert.deepEqual(result.seoTags, ['vegan-brush', 'a', 'b', 'c', 'd']);
+  const denied = { name: 'Set', description: 'This set contains no organic cotton.' };
+  assert.ok(!applyCatalogRules(sampleClassification(denied), denied).seoTags.includes('organic'));
+});
+
+test('impact text cannot carry figures of its own', () => {
+  const metrics = { plasticSavedGrams: 0, carbonAvoidedKg: 5.7, localSourcingPct: 75, totalItems: 4 };
+  const good = 'This order of {items} avoided {plastic} and {carbon}. {local} came from nearby.';
+  assert.equal(fillStatement(good, metrics), 'This order of 4 items avoided 0 g of plastic and 5.7 kg of CO2e. 75% of the items came from nearby.');
+  for (const bad of ['', 'You did well.', good.replace('{local}', 'Most'), `${good} {plastic}`, `${good} {trees}`,
+    `${good} Like planting seven trees.`, `${good} You saved 4 trees.`, `${good} You saved ٩٩ trees.`, `${good} Half a tonne!`]) {
+    assert.equal(fillStatement(bad, metrics), null, bad);
+  }
 });
 
 test('settings are checked at start', () => {

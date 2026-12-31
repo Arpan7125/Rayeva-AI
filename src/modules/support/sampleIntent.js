@@ -1,13 +1,15 @@
-/** Rule-based stand-in for the model, used when no Claude key is set. */
+/** Rule-based stand-in for the model, used when Claude is off. */
 function sampleIntent(message) {
   const text = message.toLowerCase();
-  const orderNumber = /\brv-\d{3,6}\b/i.exec(message)?.[0] ?? null;
-  const pick = (intent) => ({ intent, orderNumber });
 
-  if (/\b(policy|how (do|does|long|can).*(return|refund))/.test(text)) return pick('return_policy');
-  if (/\b(refund|money back|return)\b/.test(text)) return pick('refund_request');
-  if (orderNumber || /\b(where|track|status|order|deliver(y|ed)?|shipped)\b/.test(text)) return pick('order_status');
-  return pick('other');
+  if (/\b(return(s|ed|ing)?|refund(s|ed)?|money back|cancel)\b/.test(text)) {
+    const wantsIt = /\b(want|need|give|would like|please|demand|cancel)\b/.test(text);
+    return { intent: wantsIt ? 'refund_request' : 'return_policy' };
+  }
+  if (/\brv[\s-]*\d|\border #?\d|\bmy (last |latest )?order\b|\b(track(ing)?|status|deliver(y|ed)?|shipped|shipping|shipment|arrives?|package|parcel)\b|\bwhere('s| is) (my|it)\b/.test(text)) {
+    return { intent: 'order_status' };
+  }
+  return { intent: 'other' };
 }
 
 module.exports = { sampleIntent };

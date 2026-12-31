@@ -30,8 +30,9 @@ function toAppError(error) {
   return new UnusableAnswerError('it could not be read');
 }
 
-async function askClaude(client, model, { schema, system, user }) {
-  const response = await client.beta.messages.parse({
+function askClaude(client, model, { schema, system, user }) {
+  // create, not parse: parse throws on a cut-off answer before we can log what it cost.
+  return client.beta.messages.create({
     model,
     max_tokens: MAX_TOKENS,
     // Opus 5.6 always thinks; effort is how depth is set.
@@ -42,7 +43,19 @@ async function askClaude(client, model, { schema, system, user }) {
     system,
     messages: [{ role: 'user', content: user }],
   });
-  return response;
+}
+
+/** Read the answer as JSON and check it against the schema ourselves. */
+function readAnswer(schema, text) {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new UnusableAnswerError('it was not valid JSON');
+  }
+  const result = schema.safeParse(json);
+  if (!result.success) throw new UnusableAnswerError(STOP_REASONS.schema_enforcement_failed);
+  return result.data;
 }
 
 function createAI({ client = null, model = DEFAULT_MODEL } = {}) {
@@ -64,12 +77,12 @@ function createAI({ client = null, model = DEFAULT_MODEL } = {}) {
         log.model = response.model;
         log.promptTokens = response.usage?.input_tokens ?? null;
         log.outputTokens = response.usage?.output_tokens ?? null;
-        log.response = response.content.filter((block) => block.type === 'text').map((block) => block.text).join('');
+        // After a fallback the last text block is the finished answer.
+        log.response = response.content.filter((block) => block.type === 'text').at(-1)?.text ?? '';
         if (response.stop_reason !== 'end_turn') {
           throw new UnusableAnswerError(STOP_REASONS[response.stop_reason] ?? 'it did not finish');
         }
-        answer = response.parsed_output;
-        if (!answer) throw new UnusableAnswerError('it was empty');
+        answer = readAnswer(schema, log.response);
       } else {
         answer = schema.parse(sample());
         log.response = JSON.stringify(answer);

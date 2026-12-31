@@ -2,7 +2,7 @@
 const { createMemoryDb } = require('./memoryDb');
 
 const IDLE_MS = 30 * 60 * 1000;
-const MAX_VISITORS = 200;
+const MAX_VISITORS = 100;
 const MAX_PER_ADDRESS = 5;
 const VISITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -15,14 +15,19 @@ function createVisitors({ now = Date.now } = {}) {
     }
   }
 
+  function dropIdle() {
+    for (const [id, visitor] of visitors) {
+      if (now() - visitor.lastUsed <= IDLE_MS) break;
+      visitors.delete(id);
+    }
+  }
+
   return {
+    dropIdle,
     isValidId: (id) => VISITOR_ID.test(id ?? ''),
     get(id, address) {
       const time = now();
-      for (const [key, visitor] of visitors) {
-        if (time - visitor.lastUsed <= IDLE_MS) break;
-        visitors.delete(key);
-      }
+      dropIdle();
       let visitor = visitors.get(id);
       if (visitor) visitors.delete(id);
       else {

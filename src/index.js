@@ -14,6 +14,8 @@ const ai = createAI({
 
 const db = settings.demo ? null : require('./config/db').createDb();
 const visitors = settings.demo ? require('./demo/visitors').createVisitors() : undefined;
+// Also forget idle visitors when nobody is asking for anything.
+if (visitors) setInterval(() => visitors.dropIdle(), 60_000).unref();
 
 const app = createApp({ ai, db, visitors, trustProxyHops: settings.trustProxyHops, requestsPerMinute: settings.requestsPerMinute });
 const server = app.listen(settings.port, settings.host, (error) => {

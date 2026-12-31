@@ -24,6 +24,8 @@
     <button role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1">History</button>
   </div>
 
+  <p class="hidden-text" id="announce" role="status"></p>
+
   <main>
     <section role="tabpanel" id="panel-proposal" aria-labelledby="tab-proposal" class="split">
       <form id="proposal-form">
@@ -40,7 +42,7 @@
         <label>What they need <textarea name="requirements" rows="4" maxlength="1000">Replace single-use items in the office kitchen and make welcome kits for new employees.</textarea></label>
         <button class="primary">Draft proposal</button>
       </form>
-      <div class="result" id="proposal-result" aria-live="polite"><p class="empty">The draft appears here, next to what the budget check changed. Lower the budget to see it cut quantities and drop products.</p></div>
+      <div class="result" id="proposal-result"><p class="empty">The draft appears here, next to what the budget check changed. Lower the budget to see it cut quantities and drop products.</p></div>
     </section>
 
     <section role="tabpanel" id="panel-product" aria-labelledby="tab-product" class="split" hidden>
@@ -52,7 +54,7 @@
         <label>Brand <input name="brand" value="Sample brand" maxlength="300"></label>
         <button class="primary">Tag product</button>
       </form>
-      <div class="result" id="product-result" aria-live="polite"><p class="empty">The category, search tags and eco claims appear here. A claim is kept only if the seller's own words say it.</p></div>
+      <div class="result" id="product-result"><p class="empty">The category, search tags and eco claims appear here. A claim is kept only if the seller's own words state it and do not deny it.</p></div>
     </section>
 
     <section role="tabpanel" id="panel-support" aria-labelledby="tab-support" class="split" hidden>
@@ -78,7 +80,7 @@
         <ul class="items" id="impact-items"></ul>
         <button class="primary">Estimate impact</button>
       </form>
-      <div class="result" id="impact-result" aria-live="polite"><p class="empty">The estimate appears here with the assumptions behind it.</p></div>
+      <div class="result" id="impact-result"><p class="empty">The estimate appears here with the assumptions behind it.</p></div>
     </section>
 
     <section role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>

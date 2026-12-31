@@ -1,5 +1,5 @@
 /** Rule-based stand-in for the model, used when no Claude key is set. */
-const { isStated, sellerText } = require('./catalogRules');
+const { CLAIM_PHRASES, sellerText, statesClaim } = require('./claimEvidence');
 
 const CATEGORY_WORDS = {
   'Kitchen & Dining': ['cutlery', 'fork', 'spoon', 'plate', 'bottle', 'mug', 'kitchen', 'lunch', 'straw', 'bowl', 'cookware'],
@@ -14,21 +14,6 @@ const CATEGORY_WORDS = {
   'Wellness & Health': ['yoga', 'massage', 'supplement', 'essential oil', 'meditation'],
 };
 
-const CLAIM_PHRASES = {
-  'plastic-free': ['plastic-free', 'plastic free', 'no plastic', 'without plastic'],
-  'compostable': ['compostable'],
-  'vegan': ['vegan'],
-  'recycled-material': ['recycled'],
-  'organic': ['organic'],
-  'zero-waste': ['zero-waste', 'zero waste'],
-  'fair-trade': ['fair-trade', 'fair trade', 'fairtrade'],
-  'biodegradable': ['biodegradable'],
-  'upcycled': ['upcycled'],
-  'carbon-neutral': ['carbon-neutral', 'carbon neutral'],
-  'cruelty-free': ['cruelty-free', 'cruelty free'],
-  'locally-sourced': ['locally sourced', 'locally-sourced', 'locally made'],
-};
-
 const STOP_WORDS = new Set('a an and are as at by each for from in into is it its made of on or our set that the this to with your comes includes including not no'.split(' '));
 
 function sampleClassification(product) {
@@ -41,16 +26,16 @@ function sampleClassification(product) {
   const category = found ? best.category : 'Home & Living';
 
   // Quote the whole sentence: "plastic-free packaging" says less than "plastic-free".
-  const sentences = text.split(/[.\n]/).map((part) => part.trim()).filter(Boolean);
-  const claims = Object.entries(CLAIM_PHRASES)
-    .map(([filter, phrases]) => ({ filter, quote: sentences.find((sentence) => phrases.some((phrase) => isStated(sentence, phrase))) }))
+  const sentences = text.split(/[.!?\n]/).map((part) => part.trim()).filter(Boolean);
+  const claims = Object.keys(CLAIM_PHRASES)
+    .map((filter) => ({ filter, quote: sentences.find((sentence) => statesClaim(sentence, filter)) }))
     .filter((claim) => claim.quote);
 
   const words = text.split(/[^a-z]+/).filter((word) => word.length > 3 && !STOP_WORDS.has(word));
   const nameWords = product.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const seoTags = [...new Set([
-    nameWords.join('-'), ...claims.map((claim) => claim.filter), ...words, 'sustainable-product', 'eco-friendly-shop', 'online-india', 'everyday-use', 'gift-idea',
-  ])].slice(0, 8);
+    nameWords.join('-'), ...claims.map((claim) => claim.filter), ...words, 'everyday-use', 'gift-idea', 'online-shopping', 'home-essentials', 'new-arrival',
+  ])];
 
   return {
     primaryCategory: category,

@@ -51,6 +51,8 @@ function createApp({ ai, db, visitors, trustProxyHops = 0, requestsPerMinute = 6
 
   app.use((error, req, res, _next) => {
     // body-parser marks its own errors (bad JSON, too large) as safe with `expose`.
+    // Express throws a URIError for a broken address such as /api/proposals/%zz.
+    if (error instanceof URIError) error = new AppError(400, 'The address is not valid.');
     const known = error instanceof AppError || (error.expose && error.status < 500);
     if (!known) logger.error('Unhandled error', { path: req.path, error: error.message });
     res.status(known ? error.status : 500).json({

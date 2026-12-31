@@ -25,7 +25,7 @@ test('the smallest allowed budget still works', async (t) => {
 
 test('bad input gets a 400 or 413, never a 500', async (t) => {
   const { call } = await startApp(t);
-  for (const change of [{ budgetLimit: 999 }, { budgetLimit: '75000' }, { budgetLimit: null }, { clientName: ' ' }, { employees: 1.5 }, { preferredCategories: ['Cars'] }]) {
+  for (const change of [{ budgetLimit: 999 }, { budgetLimit: '75000' }, { budgetLimit: null }, { budgetLimit: 1127.999999995 }, { clientName: 'a\u0000b' }, { clientName: ' ' }, { employees: 1.5 }, { preferredCategories: ['Cars'] }]) {
     assert.equal((await call('/api/proposals/generate', { ...PROPOSAL, ...change })).status, 400, JSON.stringify(change));
   }
   assert.equal((await call('/api/catalog/classify', { name: 'x', description: 'short' })).status, 400);
@@ -35,6 +35,7 @@ test('bad input gets a 400 or 413, never a 500', async (t) => {
   assert.equal((await call('/api/support/message', '{bad json')).status, 400);
   assert.equal((await call('/api/support/message', JSON.stringify({ message: 'x'.repeat(20000) }))).status, 413);
   assert.equal((await call('/api/nothing')).status, 404);
+  assert.equal((await call('/api/proposals/%zz')).status, 400);
 });
 
 test('database errors are not shown to the caller', async (t) => {
@@ -62,8 +63,22 @@ test('support answers from real order data and never shows another customer thei
   assert.ok(!other.reply.includes('shipped'));
   assert.equal(other.reply, (await ask(b, 'Where is order RV-9999?')).reply, 'the reply does not reveal that the order exists');
   assert.match((await ask(a, 'What is your return policy?')).reply, /14 days/);
-  assert.equal((await ask(a, 'My lunch box arrived damaged')).escalated, true);
-  assert.equal((await ask(a, 'I want my money back')).escalated, true);
+  for (const message of ['Where is RV 1002?', 'RV1002', 'order 1002', 'Has #1002 shipped?', 'status of rv-1002']) {
+    assert.match((await ask(b, message)).reply, /RV-1002/, message);
+  }
+  assert.match((await ask(b, 'Where is my order?')).reply, /RV-1003/);
+  assert.match((await ask(a, 'Where is RV-1234567?')).reply, /could not find/);
+  for (const message of ['My lunch box arrived damaged', 'I want my money back', 'My mug arrived cracked', 'It arrived in pieces', 'You sent the wrong size',
+    'My order never arrived', 'I want to complain about my order', 'I got a rash from the soap', 'I want to cancel my order',
+    'What is your policy? Please give me my money back']) {
+    assert.equal((await ask(a, message)).escalated, true, message);
+  }
+  for (const [message, intent] of [['Is the lunch box unbroken?', 'other'], ['Was the shipment broken into two parcels?', 'order_status'],
+    ['Can I return this?', 'return_policy'], ['Do you accept returns?', 'return_policy'], ['When will my package arrive?', 'order_status'],
+    ['What is your privacy policy?', 'other'], ['In order to clean it, what do I use?', 'other']]) {
+    const result = await ask(a, message);
+    assert.deepEqual([result.intent, result.escalated], [intent, false], message);
+  }
   assert.equal((await ask(a, 'hello')).intent, 'other');
 });
 
@@ -92,8 +107,8 @@ test('demo storage is limited and forgets idle visitors', async () => {
   assert.equal(visitors.size, MAX_VISITORS);
 
   time = IDLE_MS + 1;
-  visitors.get(newVisitor(), 'later');
-  assert.equal(visitors.size, 1);
+  visitors.dropIdle();
+  assert.equal(visitors.size, 0);
 });
 
 test('requests are limited per address', async (t) => {

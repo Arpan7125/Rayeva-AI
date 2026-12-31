@@ -1,6 +1,7 @@
 /**
- * Impact estimate for an order. The figures come from fixed formulas; the model
- * only words them, and its text is thrown away if it contains any other number.
+ * Impact estimate for an order. The figures come from fixed formulas. The model
+ * writes the words around placeholders and never the figures themselves; its text
+ * is thrown away if a placeholder is missing or it adds a number of its own.
  *
  * ASSUMPTIONS are placeholders chosen for this project. They have no published
  * source, so the results show how the feature works and must not be advertised.
@@ -44,18 +45,40 @@ function calculateImpact(items) {
   };
 }
 
-const plainStatement = (m) => `We estimate this order of ${m.totalItems} items avoided ${m.plasticSavedGrams} g of plastic and ${m.carbonAvoidedKg} kg of CO2e. ${m.localSourcingPct}% of the items came from within ${ASSUMPTIONS.localRadiusKm} km.`;
+/** What the model writes, and what code puts there: figure and unit together. */
+const placeholders = (m) => ({
+  '{items}': `${m.totalItems} items`,
+  '{plastic}': `${m.plasticSavedGrams} g of plastic`,
+  '{carbon}': `${m.carbonAvoidedKg} kg of CO2e`,
+  '{local}': `${m.localSourcingPct}% of the items`,
+});
 
-/** True when every number in the text is one we calculated. */
-function onlyUsesOurNumbers(text, metrics) {
-  const allowed = new Set([...Object.values(metrics), ASSUMPTIONS.localRadiusKm]);
-  const numbers = text.replace(/CO2e?/gi, '').replace(/(\d),(?=\d)/g, '$1').match(/\d+(\.\d+)?/g) ?? [];
-  return numbers.every((number) => allowed.has(Number(number)));
+const NUMBER_WORDS = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|dozens?|half|quarter|third|double|twice|triple|tons?|tonnes?|percent)\b/i;
+
+/** The finished note, or null when the draft cannot be trusted. */
+function fillStatement(draft, metrics) {
+  let rest = draft;
+  let filled = draft.trim();
+  for (const [placeholder, value] of Object.entries(placeholders(metrics))) {
+    if (draft.split(placeholder).length !== 2) return null;
+    rest = rest.replace(placeholder, '');
+    filled = filled.replace(placeholder, value);
+  }
+  if (/[\p{N}{}]/u.test(rest) || NUMBER_WORDS.test(rest)) return null;
+  return filled;
 }
+
+const SAMPLE_DRAFT = 'We estimate this order of {items} avoided {plastic} and {carbon}. {local} came from nearby.';
 
 const SYSTEM = `You write short order impact notes for Rayeva, a store for sustainable products.
 
-Write 2 to 3 plain, friendly sentences using the figures you are given. Call them estimates. Write figures as digits, exactly as given, and add no other numbers, comparisons or claims.`;
+Write 2 to 3 plain, friendly sentences for the customer. You are not given the figures. Use each of these placeholders exactly once, and code will replace them:
+{items} becomes, for example, "4 items"
+{plastic} becomes "120 g of plastic"
+{carbon} becomes "5 kg of CO2e"
+{local} becomes "75% of the items", the share that came from nearby
+
+The figures may be zero, so do not call them large or impressive. Call them estimates. Write no numbers, number words or comparisons of your own.`;
 
 async function reportImpact(order, { db, ai }) {
   const metrics = calculateImpact(order.items);
@@ -63,17 +86,14 @@ async function reportImpact(order, { db, ai }) {
     module: 'impact',
     schema: z.object({ statement: z.string() }),
     system: SYSTEM,
-    user: `Items: ${metrics.totalItems}
-Plastic avoided: ${metrics.plasticSavedGrams} g
-CO2e avoided: ${metrics.carbonAvoidedKg} kg
-Sourced within ${ASSUMPTIONS.localRadiusKm} km: ${metrics.localSourcingPct}%`,
+    user: 'Write the note.',
     db,
-    sample: () => ({ statement: plainStatement(metrics) }),
+    sample: () => ({ statement: SAMPLE_DRAFT }),
     logMeta: { orderId: order.id },
   });
 
-  const accepted = onlyUsesOurNumbers(answer.statement, metrics);
-  const statement = accepted ? answer.statement.trim() : plainStatement(metrics);
+  const accepted = fillStatement(answer.statement, metrics);
+  const statement = accepted ?? fillStatement(SAMPLE_DRAFT, metrics);
 
   await db.order.update({
     where: { id: order.id },
@@ -87,4 +107,4 @@ Sourced within ${ASSUMPTIONS.localRadiusKm} km: ${metrics.localSourcingPct}%`,
   return { orderNumber: order.orderNumber, source: accepted ? source : 'template', metrics, statement, assumptions: ASSUMPTIONS };
 }
 
-module.exports = { reportImpact, calculateImpact, onlyUsesOurNumbers, ASSUMPTIONS };
+module.exports = { reportImpact, calculateImpact, fillStatement };

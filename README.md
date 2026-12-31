@@ -8,10 +8,10 @@ I first built this in February 2026 for an internship assignment from Rayeva, an
 
 ## Demo
 
-**[Open the live demo](https://RENDER_HOST)**. It sleeps when nobody uses it, so the first load can take a minute.
+Run it yourself with `npm run demo`, below.
 
 - **The demo does not use a live AI.** Its drafts come from simple sample rules, so strangers cannot spend money on an API key. The page says so. The checks are the same code either way.
-- You get your own private data, deleted after 30 idle minutes.
+- You get your own private data. It is deleted after about 30 idle minutes, or sooner if the demo is busy.
 - Products, prices, customers and orders are made up.
 
 ## What the code checks
@@ -19,9 +19,9 @@ I first built this in February 2026 for an internship assignment from Rayeva, an
 | Tool | Claude does | The code does |
 | --- | --- | --- |
 | **Proposal** | Picks products and quantities from a catalogue | Sets the prices, works out every total, and cuts quantities or drops products until the total fits the budget |
-| **Product tags** | Picks a category, search tags and eco claims, with a quote for each claim | Drops any claim whose quote is not in the seller's text, or is negated ("not compostable") |
-| **Support** | Works out what the customer is asking | Fills in order facts, only for that customer's phone number, and passes complaints to a person |
-| **Order impact** | Words the note | Calculates the figures, and replaces the note if it contains any other number |
+| **Product tags** | Picks a category, search tags and eco claims, with a quote for each claim | Drops any claim unless its quote is in the seller's text and names that claim without denying it ("not compostable") |
+| **Support** | Works out what the customer is asking | Finds the order number, fills in order facts only for that customer's phone number, and flags complaints and refunds for a person |
+| **Order impact** | Writes the note around placeholders, without seeing the figures | Calculates the figures, fills them in, and uses its own wording if the note adds a number |
 
 An answer that is declined, cut off or the wrong shape is refused and logged, never saved.
 
@@ -67,9 +67,10 @@ GitHub runs both on every change, with lint, a dependency audit and a real start
 
 - **Not yet run against the real Claude API.** The request format is tested, the quality of real answers is not.
 - There is no sign-in. Outside the demo the server only listens on your own computer. Do not put that mode on the internet.
-- The claim check proves the seller wrote the words, not that they are true or cover the whole product.
+- The claim check reads words, not meaning. It shows the seller wrote the claim, not that it is true or covers the whole product, and unusual wording can still fool it. When unsure it drops the claim.
+- The order impact page is meant for staff: it lists every order's items without asking for a phone number.
 - The impact figures are placeholders. Do not quote them as real savings.
-- Support is a test chat, not connected to WhatsApp. "Passed to a person" sets a flag; nobody is notified.
+- Support is a test chat, not connected to WhatsApp. Flagging a message for a person only marks it; nobody is notified.
 - The sustainability score uses my own points, not a standard.
 
 ## API
@@ -83,5 +84,7 @@ GitHub runs both on every change, with lint, a dependency audit and a real start
 | POST | `/api/support/message` | `phone`, `message` |
 | GET | `/api/impact/orders` | |
 | POST | `/api/impact/:orderNumber` | |
+
+Requests are limited per address. Behind a proxy, set `TRUST_PROXY_HOPS` to the number of proxies, or all visitors share one limit.
 
 In the demo, send an `X-Visitor-Id` header with a random version 4 UUID.

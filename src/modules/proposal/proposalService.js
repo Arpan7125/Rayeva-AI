@@ -11,6 +11,8 @@ const FILTER_POINTS = {
   'recycled-material': 12, 'organic': 10, 'fair-trade': 8, 'locally-sourced': 7, 'cruelty-free': 6, 'vegan': 5,
 };
 
+const MONEY_OR_SAVINGS = /₹|\brs\.?\s*\d|\b(inr|rupees?|co2e?|kg|tonnes?)\b|\d\s*%/i;
+
 const proposalAnswer = z.object({
   title: z.string(),
   summary: z.string().describe('2 to 3 sentences, without any prices, totals or environmental figures'),
@@ -63,6 +65,12 @@ async function generateProposal(request, { db, ai }) {
     throw new AppError(422, 'No suggested product fits this budget. Try a higher budget.');
   }
 
+  // The text must not carry figures of its own next to the ones we calculated.
+  const title = answer.title.trim() || `Proposal for ${request.clientName}`;
+  const summary = MONEY_OR_SAVINGS.test(answer.summary) || !answer.summary.trim()
+    ? `A product mix for ${request.clientName}.`
+    : answer.summary.trim();
+
   const record = await db.proposal.create({
     data: {
       clientName: request.clientName,
@@ -71,7 +79,7 @@ async function generateProposal(request, { db, ai }) {
       productMix: result.items,
       budgetAllocation: result.budgetAllocation,
       costBreakdown: result.costBreakdown,
-      impactSummary: answer.summary,
+      impactSummary: summary,
       totalCost: result.costBreakdown.total,
     },
   });
@@ -79,8 +87,8 @@ async function generateProposal(request, { db, ai }) {
   return {
     proposalId: record.id,
     source,
-    title: answer.title,
-    summary: answer.summary,
+    title,
+    summary,
     budgetLimit: request.budgetLimit,
     ...result,
     budgetUsedPercent: Math.floor((result.costBreakdown.total / request.budgetLimit) * 1000) / 10,

@@ -42,7 +42,7 @@ async function api(path, body) {
 const sourceNote = (source) => el('p', { class: 'source' }, {
   claude: 'Drafted by Claude, then checked by code',
   sample: 'Drafted by sample rules, then checked by code',
-  template: 'The AI text used a number we did not calculate, so this is our own wording',
+  template: 'The AI text broke a rule, so this is our own wording',
 }[source]);
 
 /** Run a form: lock its button, then show the result or the error. */
@@ -53,14 +53,23 @@ function onSubmit(form, target, work) {
     const label = button.textContent;
     button.disabled = true;
     button.textContent = 'Working…';
+    $('announce').textContent = '';
     try {
       const content = await work(Object.fromEntries(new FormData(form)));
-      if (target) target.replaceChildren(...content);
+      if (target) {
+        target.replaceChildren(...content);
+        $('announce').textContent = 'The result is ready.';
+      }
     } catch (error) {
-      if (target) target.replaceChildren(el('p', { class: 'error' }, error.message));
+      if (target) {
+        target.replaceChildren(el('p', { class: 'error' }, error.message));
+        $('announce').textContent = error.message;
+      }
     } finally {
       button.disabled = false;
       button.textContent = label;
+      // Disabling a focused button drops the keyboard focus.
+      if (document.activeElement === document.body) button.focus();
     }
   });
 }
@@ -104,7 +113,7 @@ function proposalView(p) {
   return [
     sourceNote(p.source),
     el('h2', {}, p.title),
-    el('p', {}, p.summary),
+    el('p', {}, p.wasOverBudget ? `Before the budget check: ${p.summary}` : p.summary),
     el('div', { class: 'verdict' },
       el('strong', {}, p.wasOverBudget
         ? `The draft was ${rupees(p.draftTotal - p.budgetLimit)} over budget. The code brought it down.`
@@ -117,7 +126,7 @@ function proposalView(p) {
       el('thead', {}, el('tr', {}, el('th', {}, 'Product'), el('th', { class: 'num' }, 'Quantity'), el('th', { class: 'num' }, 'Price'), el('th', { class: 'num' }, 'Total'))),
       el('tbody', {}, p.items.map((item) => el('tr', {},
         el('td', {}, item.productName, el('span', { class: 'small' }, item.reason)),
-        el('td', { class: 'num' }, item.draftQuantity !== item.quantity && el('del', {}, String(item.draftQuantity)), String(item.quantity)),
+        el('td', { class: 'num' }, item.draftQuantity !== item.quantity && el('del', {}, el('span', { class: 'hidden-text' }, 'Draft '), String(item.draftQuantity)), item.draftQuantity !== item.quantity && el('span', { class: 'hidden-text' }, ', final '), String(item.quantity)),
         el('td', { class: 'num' }, rupees(item.unitCost)),
         el('td', { class: 'num' }, rupees(item.totalCost))))),
       el('tfoot', {},
@@ -144,6 +153,7 @@ onSubmit($('product-form'), $('product-result'), async (form) => {
     el('h2', {}, `${p.primaryCategory}: ${p.subCategory}`),
     el('p', {}, p.reasoning),
     el('h3', {}, 'Eco claims, with the seller’s words'),
+    p.claims.length > 0 && el('p', { class: 'small' }, 'Read the quote: a claim may cover only part of the product, such as its packaging.'),
     p.claims.length > 0
       ? el('ul', { class: 'plain' }, p.claims.map((claim) => el('li', {}, el('strong', {}, claim.filter), `: “${claim.quote}”`)))
       : el('p', { class: 'small' }, 'None. The seller’s text does not state any.'),
@@ -177,12 +187,13 @@ function showOrderItems() {
 }
 $('impact-orders').addEventListener('change', showOrderItems);
 onSubmit($('impact-form'), $('impact-result'), async (form) => {
-  if (!form.orderNumber) throw new Error('There are no orders yet.');
+  if (!form.orderNumber) throw new Error('The orders did not load. Reload the page.');
   const r = await api(`/impact/${encodeURIComponent(form.orderNumber)}`, {});
   const figure = (label, value) => el('div', {}, el('dt', {}, label), el('dd', {}, value));
   const a = r.assumptions;
   return [
     sourceNote(r.source),
+    el('h2', {}, `Order ${r.orderNumber}`),
     el('p', {}, r.statement),
     el('dl', { class: 'figures' },
       figure('Plastic avoided', `${r.metrics.plasticSavedGrams} g`),
@@ -215,11 +226,16 @@ async function loadHistory() {
     const answers = health.ai === 'claude'
       ? 'Drafts come from Claude.'
       : 'Drafts here come from simple sample rules, not a live AI. The checks are the real ones. The sample proposal ignores the budget on purpose.';
-    $('notice').textContent = `${answers}${health.demo ? ' Your data is private and is deleted after 30 idle minutes.' : ''}`;
-    orders = await api('/impact/orders');
-    $('impact-orders').replaceChildren(...orders.map((o) => el('option', { value: o.orderNumber }, `${o.orderNumber} (${o.status.toLowerCase()})`)));
-    showOrderItems();
+    $('notice').textContent = `${answers}${health.demo ? ' Your data is private. It is deleted after about 30 idle minutes, or sooner if the demo is busy.' : ''}`;
   } catch {
     $('notice').textContent = 'Could not reach the server. Reload the page in a minute.';
+    return;
+  }
+  try {
+    orders = await api('/impact/orders');
+    $('impact-orders').replaceChildren(...orders.map((o) => el('option', { value: o.orderNumber }, o.orderNumber)));
+    showOrderItems();
+  } catch (error) {
+    $('impact-items').replaceChildren(el('li', {}, error.message));
   }
 })();

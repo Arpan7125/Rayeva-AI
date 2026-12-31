@@ -11,7 +11,8 @@ const router = express.Router();
 const proposalRequest = z.object({
   clientName: z.string().trim().min(1, 'Client name is required').max(120),
   industry: z.string().trim().min(1, 'Industry is required').max(120),
-  budgetLimit: z.number('Budget must be a number').min(1000, 'Budget must be at least 1000').max(100000000),
+  budgetLimit: z.number('Budget must be a number').min(1000, 'Budget must be at least 1000').max(100000000)
+    .refine((value) => Number(value.toFixed(2)) === value, 'Budget can have at most two decimals'),
   employees: z.number().int().min(1).max(100000).optional(),
   sustainabilityPriority: z.enum(['Low', 'Medium', 'High']).default('Medium'),
   requirements: z.string().trim().max(1000).default(''),
